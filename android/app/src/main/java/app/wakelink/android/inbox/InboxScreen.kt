@@ -1,5 +1,6 @@
 package app.wakelink.android.inbox
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +51,7 @@ import app.wakelink.android.crypto.fromB64
 import app.wakelink.android.data.ReceivedWake
 import app.wakelink.android.data.ReceivedWakes
 import app.wakelink.android.images.ImageFileView
+import app.wakelink.android.images.ImageViewerDialog
 import app.wakelink.android.sounds.ImageCache
 import app.wakelink.android.sounds.SoundRef
 import app.wakelink.android.sounds.parseSoundRef
@@ -172,8 +174,16 @@ private fun ReceivedImage(ref: SoundRef.Custom, imageKey: String?) {
     val file by produceState<Any?>(Unit, ref) {
         value = ImageCache.obtain(context, ref, IMAGE_TIMEOUT_MS, imageKey?.fromB64())
     }
+    var viewing by remember { mutableStateOf(false) }
     when (val f = file) {
-        is File -> ImageFileView(f, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)))
+        is File -> {
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
+                ImageFileView(f, modifier = Modifier.fillMaxWidth())
+                // Over the image, since the ImageView would take the tap itself.
+                Box(Modifier.matchParentSize().clickable { viewing = true })
+            }
+            if (viewing) ImageViewerDialog(f, onDismiss = { viewing = false })
+        }
         Unit -> Box(Modifier.fillMaxWidth().heightIn(min = 120.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }

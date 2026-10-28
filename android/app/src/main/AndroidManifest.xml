@@ -14,6 +14,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Only for recording a voice clip to send with wake-ups (sounds/RecordDialog.kt). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Only for saving a received picture to the gallery on Android 9 and older (images/ImageSaver.kt). -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:name=".WakeLinkApplication"

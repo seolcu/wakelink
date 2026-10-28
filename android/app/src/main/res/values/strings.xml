@@ -9,6 +9,7 @@
     <string name="common_cancel">Cancel</string>
     <string name="common_done">Done</string>
     <string name="common_back">Back</string>
+    <string name="common_close">Close</string>
     <string name="common_loading">Loading…</string>
     <string name="common_settings">Settings</string>
     <string name="common_copy">Copy</string>
@@ -285,6 +286,9 @@
     <string name="inbox_clear_title">Clear all received messages?</string>
     <string name="inbox_delete">Delete</string>
     <string name="inbox_image_unavailable">Picture unavailable</string>
+    <string name="image_viewer_save">Save to gallery</string>
+    <string name="image_viewer_saved">Saved to Pictures/WakeLink</string>
+    <string name="image_viewer_save_failed">Couldn\'t save the picture.</string>
     <string name="message_channel_name">Messages from wake-ups</string>
     <string name="message_notification_title">Message from %1$s</string>
     <string name="message_notification_picture">Sent a picture</string>
