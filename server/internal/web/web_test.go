@@ -86,6 +86,35 @@ func TestAssets(t *testing.T) {
 	}
 }
 
+func TestSearchMetadata(t *testing.T) {
+	h := newTestRouter(t, Config{DownloadHref: "/download"})
+	if body := get(t, h, "/robots.txt").Body.String(); !strings.Contains(body, "Sitemap: ") || !strings.HasSuffix(strings.TrimSpace(body), "/sitemap.xml") {
+		t.Errorf("robots.txt should point to the sitemap, got %q", body)
+	}
+	rec := get(t, h, "/sitemap.xml")
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/xml") {
+		t.Fatalf("sitemap: status %d type %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if body := rec.Body.String(); strings.Count(body, "<url>") != 3 || strings.Contains(body, "/invite/") || !strings.Contains(body, `hreflang="x-default"`) {
+		t.Errorf("sitemap should list /, ?lang=ko and ?lang=en with alternates and no invites:\n%s", body)
+	}
+
+	bare := get(t, h, "/").Body.String()
+	if strings.Contains(bare, `rel="canonical"`) {
+		t.Errorf("the negotiating bare URL must not declare a canonical")
+	}
+	if !strings.Contains(bare, `application/ld+json`) || !strings.Contains(bare, `"MobileApplication"`) {
+		t.Errorf("landing page should carry MobileApplication structured data")
+	}
+	ko := get(t, h, "/?lang=ko").Body.String()
+	if !strings.Contains(ko, `rel="canonical" href="https://example.com/?lang=ko"`) {
+		t.Errorf("?lang=ko should be self-canonical")
+	}
+	if inv := get(t, h, "/invite/ABCD2345").Body.String(); strings.Contains(inv, "application/ld+json") {
+		t.Errorf("invite pages must not carry app structured data")
+	}
+}
+
 func TestAssetLinks(t *testing.T) {
 	if rec := get(t, newTestRouter(t, Config{}), "/.well-known/assetlinks.json"); rec.Code != http.StatusNotFound {
 		t.Fatalf("without a cert: expected 404, got %d", rec.Code)

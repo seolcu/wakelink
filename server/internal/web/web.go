@@ -112,6 +112,7 @@ func (s *Site) Mount(r chi.Router) {
 	r.Get("/invite/{code}", s.handleInvite)
 	r.Get("/assets/*", s.handleAsset)
 	r.Get("/robots.txt", s.handleRobots)
+	r.Get("/sitemap.xml", s.handleSitemap)
 	if s.assetLinks != nil {
 		r.Get("/.well-known/assetlinks.json", s.handleAssetLinks)
 	}
@@ -127,6 +128,11 @@ type pageData struct {
 	// Origin is the absolute scheme://host the page was requested on, for
 	// Open Graph tags (link previews need absolute URLs).
 	Origin string
+	// SelfCanonical marks an explicit-language URL (?lang=xx), which is the
+	// canonical form of that language's page. The bare path negotiates the
+	// language per visitor, so it stays the hreflang x-default and carries
+	// no canonical of its own.
+	SelfCanonical bool
 }
 
 func requestOrigin(r *http.Request) string {
@@ -145,6 +151,7 @@ func (s *Site) render(w http.ResponseWriter, r *http.Request, name string, data 
 	data.Path = r.URL.Path
 	data.DownloadHref = s.cfg.DownloadHref
 	data.Origin = requestOrigin(r)
+	data.SelfCanonical = fromQuery
 	t := s.pages[lang][name]
 
 	var buf bytes.Buffer
@@ -200,7 +207,27 @@ func (s *Site) handleAsset(w http.ResponseWriter, r *http.Request) {
 func (s *Site) handleRobots(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	// Invite pages are personal and short-lived; keep them out of search.
-	_, _ = w.Write([]byte("User-agent: *\nDisallow: /invite/\nDisallow: /v1/\n"))
+	_, _ = w.Write([]byte("User-agent: *\nDisallow: /invite/\nDisallow: /v1/\n\nSitemap: " + requestOrigin(r) + "/sitemap.xml\n"))
+}
+
+// handleSitemap lists the landing page in each language plus the
+// negotiating x-default URL, each with its hreflang alternates. Invite
+// pages are personal and stay out (see robots.txt).
+func (s *Site) handleSitemap(w http.ResponseWriter, r *http.Request) {
+	o := requestOrigin(r)
+	alts := `<xhtml:link rel="alternate" hreflang="ko" href="` + o + `/?lang=ko"/>` +
+		`<xhtml:link rel="alternate" hreflang="en" href="` + o + `/?lang=en"/>` +
+		`<xhtml:link rel="alternate" hreflang="x-default" href="` + o + `/"/>`
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
+	b.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">` + "\n")
+	for _, loc := range []string{o + "/", o + "/?lang=ko", o + "/?lang=en"} {
+		b.WriteString("<url><loc>" + loc + "</loc>" + alts + "</url>\n")
+	}
+	b.WriteString("</urlset>\n")
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_, _ = w.Write([]byte(b.String()))
 }
 
 func (s *Site) handleAssetLinks(w http.ResponseWriter, r *http.Request) {
