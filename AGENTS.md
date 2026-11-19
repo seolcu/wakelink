@@ -124,21 +124,36 @@ a one-time "new version" notification, for people who rarely open the app. Alway
 same key -- Android rejects an update signed differently, and a debug
 build can't be updated to a release build (uninstall first).
 
-The gitignored release secrets are kept in the maintainer's Proton Drive
-under `/my-files/wakelink-secrets/`, laid out at the same paths as in the
-repo: `android/app/google-services.json`,
+The gitignored release secrets are kept in the maintainer's Proton Pass
+(main account, vault `Personal`, custom item `wakelink release secrets`;
+moved from Proton Drive 2026-11-19): `android/app/google-services.json`,
 `android/keystore/wakelink-upload.{jks,properties}` and
 `server/secrets/firebase-service-account.json` (the last is only for
-real-FCM testing, not releases). To release from another machine, from
-the repo root:
+real-FCM testing, not releases). Layout: one section per directory (relative
+to the repo root), one hidden field per file named after it; binary files
+are base64 in a field named `<file>.b64`. Pass drops a value's trailing
+newline, so the snippet writes text files with exactly one. To release from
+another machine, from the repo root (needs the Proton Pass CLI `pass-cli`
+and `jq`):
 
 ```bash
-proton-drive auth login
-proton-drive fs download -d merge -f remove /my-files/wakelink-secrets/android /my-files/wakelink-secrets/server .
+pass-cli login
+pass-cli item view --vault-name Personal --item-title "wakelink release secrets" --output json |
+  jq -r '.item.content.content.Custom.sections[] as $s | $s.section_fields[]
+    | [$s.section_name + "/" + .name, (.content[] | @base64)] | @tsv' |
+  while IFS=$'\t' read -r path val; do
+    mkdir -p "$(dirname "$path")"
+    case "$path" in
+      *.b64) base64 -d <<<"$val" | base64 -d >"${path%.b64}" ;;
+      *) { base64 -d <<<"$val"; echo; } >"$path" ;;
+    esac
+  done
 ```
 
-If the keystore or Firebase config ever changes, upload the new copy
-there too (`proton-drive fs upload -f replace <file> <drive folder>`).
+If the keystore or Firebase config ever changes, replace the fields in that
+item (never put a secret on a command line: pipe a JSON template to
+`pass-cli item create custom --from-template -`, or edit it in the Pass
+app).
 
 ### CI
 
