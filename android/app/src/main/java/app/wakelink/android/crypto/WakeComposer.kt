@@ -19,15 +19,18 @@ import app.wakelink.android.sounds.parseSoundRef
  * app couldn't use the extras anyway).
  */
 object WakeComposer {
-    suspend fun request(
+    /** The request to send, and what was sealed in it (null for a plain wake), to keep in the sent list. */
+    data class Composed(val request: TriggerRequest, val wake: SealedWake?)
+
+    suspend fun compose(
         context: Context,
         api: WakeLinkApi,
         pairing: PairingView,
         soundKey: String?,
         imageKey: String?,
         message: String? = null,
-    ): TriggerRequest {
-        val recipientKey = pairing.otherPublicKey ?: return TriggerRequest()
+    ): Composed {
+        val recipientKey = pairing.otherPublicKey ?: return Composed(TriggerRequest(), null)
         val keys = MediaKeyStore(context)
 
         var sound = soundKey
@@ -51,7 +54,7 @@ object WakeComposer {
         val wake = SealedWake(from = myName, sound = sound, soundKey = soundContentKey, image = image, imageKey = imageContentKey,
             message = message?.trim()?.take(SealedWake.MAX_MESSAGE_LENGTH)?.ifBlank { null },
         )
-        return TriggerRequest(sealed = SealedWake.seal(wake, recipientKey))
+        return Composed(TriggerRequest(sealed = SealedWake.seal(wake, recipientKey)), wake)
     }
 
     /**

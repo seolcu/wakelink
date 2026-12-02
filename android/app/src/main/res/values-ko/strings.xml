@@ -276,8 +276,8 @@
     <string name="armed_resumes_today">%1$s에 다시 켜짐</string>
     <string name="armed_resumes_tomorrow">내일 %1$s에 다시 켜짐</string>
     <string name="armed_resumes_later">%1$s에 다시 켜짐</string>
-    <string name="inbox_title">받은 메시지</string>
-    <string name="inbox_empty">깨울 때 받은 메시지와 사진은 알람을 끈 뒤에도 여기 남아요.</string>
+    <string name="inbox_title">메시지 기록</string>
+    <string name="inbox_empty">깨울 때 받은 메시지, 사진, 음성은 알람을 끈 뒤에도 여기 남아요.</string>
     <string name="inbox_clear">모두 지우기</string>
     <string name="inbox_clear_title">받은 메시지를 모두 지울까요?</string>
     <string name="inbox_delete">삭제</string>
@@ -288,4 +288,19 @@
     <string name="message_channel_name">깨우기 메시지</string>
     <string name="message_notification_title">%1$s님의 메시지</string>
     <string name="message_notification_picture">사진을 보냄</string>
+    <string name="inbox_tab_received">받음</string>
+    <string name="inbox_tab_sent">보냄</string>
+    <string name="inbox_empty_sent">깨울 때 보낸 음성, 사진, 메시지가 여기 남아요.</string>
+    <string name="inbox_clear_sent_title">보낸 메시지를 모두 지울까요?</string>
+    <string name="inbox_to">%1$s님에게</string>
+    <string name="inbox_missed">늦게 도착해 울리지 않음</string>
+    <string name="inbox_sound">음성</string>
+    <string name="inbox_sound_play">재생</string>
+    <string name="inbox_sound_stop">정지</string>
+    <string name="inbox_sound_save">다운로드에 저장</string>
+    <string name="inbox_sound_saved">Download/WakeLink에 저장됨</string>
+    <string name="inbox_sound_save_failed">음성을 저장하지 못했어요.</string>
+    <string name="inbox_sound_unavailable">음성을 불러올 수 없음</string>
+    <string name="missed_notification_title">%1$s님의 깨우기 놓침</string>
+    <string name="missed_notification_text">%1$s에 보낸 깨우기가 늦게 도착해서 울리지 않았어요. 폰이 꺼져 있었을 수 있어요.</string>
 </resources>

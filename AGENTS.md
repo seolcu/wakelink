@@ -53,12 +53,12 @@ Gradle here (AGP 9.4.1 / Gradle 9.8.0, built-in Kotlin -- there is no
 `kotlin-android` plugin) needs a **full JDK 17+** (with `javac`). The
 system `/usr/lib/jvm/java-25-openjdk` on this machine is runtime-only and
 fails with "does not provide the required capabilities: [JAVA_COMPILER]".
-A working JDK 21 is at `~/.local/share/jdks/jdk-21.0.12.1+1` and the SDK at
+A working JDK 21 is at `~/.local/share/jdk21` and the SDK at
 `~/.local/share/android-sdk` (both installed outside the repo, under
 `$XDG_DATA_HOME`, not `~/android-sdk` or similar).
 
 ```bash
-export JAVA_HOME=~/.local/share/jdks/jdk-21.0.12.1+1   # any full JDK 17+ works
+export JAVA_HOME=~/.local/share/jdk21   # any full JDK 17+ works
 export ANDROID_HOME=~/.local/share/android-sdk
 export PATH="$JAVA_HOME/bin:$PATH"
 cd android
@@ -203,6 +203,13 @@ once `MediaPlayer` is actually playing (see `handleAckTrigger` in
 `server/internal/api/trigger.go`). If FCM reports the recipient's token
 as unregistered, the server clears it so later triggers fail fast with 422.
 
+A wake is only useful now: the server sends it with a 10-minute FCM TTL
+(`wakeTTL` in `fcm/firebase.go`), and the app refuses to ring a push whose
+`sentTime` is older than that (`isTooLateToRing`, `fcm/WakeAge.kt`) --
+otherwise a phone that was off (flat battery) rings hours later when it
+comes back. Such a late wake is never acked; it goes into the received list
+marked `missed` with a quiet notification instead. Keep the two limits in step.
+
 After the ack, the card keeps polling (only while the screen is open, ~6
 minutes) for `dismissed_at`. The receiver sends `dismiss` for every wake
 behind the current ring when the *user* stops it -- every
@@ -264,9 +271,13 @@ auto-restart doesn't silence the morning. Consequences to respect:
   saves them to `data/ReceivedWakes` (device-protected, newest 30) and,
   once the ring ends, posts a quiet notification per wake
   (`inbox/WakeMessageNotifier`, channel `wake_messages`) that opens the
-  "received messages" screen (`inbox/InboxScreen`, top bar of
-  `ContactsScreen`). Entries keep the image ref + content key, so a picture
-  the cache has since dropped is downloaded again.
+  "messages" screen (`inbox/InboxScreen`, top bar of `ContactsScreen`).
+  Entries keep the image/recording refs + content keys, so something the
+  cache has since dropped is downloaded again; a recording can be played
+  back (media stream) or saved to Download/WakeLink (`SoundSaver`). The
+  screen's second tab lists what this user *sent* (`SentWakes`, recorded by
+  `ContactsScreen` from what `WakeComposer.compose` sealed) -- the server
+  can't, since wake contents are end-to-end encrypted.
 - `MediaCache` (`SoundCache`, `ImageCache`) keeps decrypted copies in
   device-protected storage, named by the server-side SHA-256; it verifies
   that hash (and the AES-GCM tag) on download.

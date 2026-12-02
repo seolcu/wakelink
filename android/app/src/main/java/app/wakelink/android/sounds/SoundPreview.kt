@@ -8,6 +8,9 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.roundToInt
 
 /**
@@ -23,6 +26,10 @@ object SoundPreview {
     private var priorVolume: Int? = null
     private var audioManager: AudioManager? = null
     private val stopRunnable = Runnable { stop() }
+    private val _playing = MutableStateFlow<Uri?>(null)
+
+    /** What is playing right now, for play/stop toggles. */
+    val playing: StateFlow<Uri?> = _playing.asStateFlow()
 
     /** Plays [ref] for a few seconds; [volumePercent] null keeps the device's alarm volume. */
     fun play(context: Context, ref: SoundRef, volumePercent: Int? = null) {
@@ -35,7 +42,18 @@ object SoundPreview {
         playUri(context, uri, volumePercent)
     }
 
-    fun playUri(context: Context, uri: Uri, volumePercent: Int? = null, loop: Boolean = true, durationMs: Long = PREVIEW_MS) {
+    /**
+     * [asMedia]: play on the media stream as speech, for listening back to a
+     * message in the history rather than previewing an alarm.
+     */
+    fun playUri(
+        context: Context,
+        uri: Uri,
+        volumePercent: Int? = null,
+        loop: Boolean = true,
+        durationMs: Long = PREVIEW_MS,
+        asMedia: Boolean = false,
+    ) {
         stop()
         val am = context.getSystemService(AudioManager::class.java)
         if (volumePercent != null) {
@@ -47,10 +65,17 @@ object SoundPreview {
         val p = MediaPlayer()
         try {
             p.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
+                if (asMedia) {
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                } else {
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                }
             )
             p.setDataSource(context.applicationContext, uri)
             p.isLooping = loop
@@ -58,6 +83,7 @@ object SoundPreview {
             p.prepare()
             p.start()
             player = p
+            _playing.value = uri
             handler.postDelayed(stopRunnable, durationMs)
         } catch (_: Exception) {
             p.release()
@@ -72,6 +98,7 @@ object SoundPreview {
             release()
         }
         player = null
+        _playing.value = null
         priorVolume?.let { audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, it, 0) }
         priorVolume = null
         audioManager = null

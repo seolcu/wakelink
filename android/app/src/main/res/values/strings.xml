@@ -280,8 +280,8 @@
     <string name="armed_resumes_today">Back on at %1$s</string>
     <string name="armed_resumes_tomorrow">Back on tomorrow at %1$s</string>
     <string name="armed_resumes_later">Back on %1$s</string>
-    <string name="inbox_title">Received messages</string>
-    <string name="inbox_empty">Messages and pictures sent with wake-ups stay here, so you can see them after the alarm stops.</string>
+    <string name="inbox_title">Messages</string>
+    <string name="inbox_empty">Messages, pictures and recordings sent with wake-ups stay here, so you can see them after the alarm stops.</string>
     <string name="inbox_clear">Clear all</string>
     <string name="inbox_clear_title">Clear all received messages?</string>
     <string name="inbox_delete">Delete</string>
@@ -292,4 +292,19 @@
     <string name="message_channel_name">Messages from wake-ups</string>
     <string name="message_notification_title">Message from %1$s</string>
     <string name="message_notification_picture">Sent a picture</string>
+    <string name="inbox_tab_received">Received</string>
+    <string name="inbox_tab_sent">Sent</string>
+    <string name="inbox_empty_sent">Recordings, pictures and messages you send with wake-ups show up here.</string>
+    <string name="inbox_clear_sent_title">Clear all sent messages?</string>
+    <string name="inbox_to">To %1$s</string>
+    <string name="inbox_missed">Arrived too late to ring</string>
+    <string name="inbox_sound">Sound</string>
+    <string name="inbox_sound_play">Play</string>
+    <string name="inbox_sound_stop">Stop</string>
+    <string name="inbox_sound_save">Save to Downloads</string>
+    <string name="inbox_sound_saved">Saved to Download/WakeLink</string>
+    <string name="inbox_sound_save_failed">Couldn\'t save the sound.</string>
+    <string name="inbox_sound_unavailable">Sound unavailable</string>
+    <string name="missed_notification_title">Missed wake-up from %1$s</string>
+    <string name="missed_notification_text">Sent at %1$s, but it arrived too late to ring. Your phone may have been off.</string>
 </resources>

@@ -80,7 +80,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.wakelink.android.R
+import app.wakelink.android.crypto.SealedWake
 import app.wakelink.android.crypto.WakeComposer
+import app.wakelink.android.data.ArchivedWake
+import app.wakelink.android.data.SentWakes
 import app.wakelink.android.data.ArmedSync
 import app.wakelink.android.data.ReceivedWakes
 import app.wakelink.android.data.SettingsRepository
@@ -161,6 +164,24 @@ private fun dismissedStatus(context: Context, name: String, at: Long) = WakeStat
         DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochSecond(at).atZone(ZoneId.systemDefault())),
     ),
 )
+
+/** Keeps a sent wake's recording, picture and message in the sent list (history screen). */
+private suspend fun keepSent(context: Context, triggerId: Long, to: String, wake: SealedWake) {
+    val sound = wake.sound?.takeIf { parseSoundRef(it) is SoundRef.Custom }
+    if (sound == null && wake.image == null && wake.message == null) return
+    SentWakes(context).add(
+        ArchivedWake(
+            triggerId = triggerId,
+            peer = to,
+            message = wake.message,
+            sound = sound,
+            soundKey = wake.soundKey?.takeIf { sound != null },
+            image = wake.image,
+            imageKey = wake.imageKey,
+            at = System.currentTimeMillis(),
+        )
+    )
+}
 
 /** Readiness problems already shown in a dialog during this process's lifetime. */
 private val warningsAlreadyShown = mutableSetOf<String>()
@@ -575,7 +596,10 @@ private fun PairingCard(pairing: PairingView, api: WakeLinkApi, myUserId: Long, 
                     scope.launch {
                         try {
                             val triggerId = try {
-                                api.trigger(pairing.id, WakeComposer.request(context, api, pairing, soundKey, imageKey, message)).triggerId
+                                val composed = WakeComposer.compose(context, api, pairing, soundKey, imageKey, message)
+                                api.trigger(pairing.id, composed.request).triggerId.also { id ->
+                                    composed.wake?.let { runCatching { keepSent(context, id, pairing.otherUserName, it) } }
+                                }
                             } catch (e: Exception) {
                                 wakeStatus = WakeStatus(StatusKind.ERROR, context.getString(R.string.contacts_send_failed, e.toUserMessage(context)))
                                 // e.g. unpaired, permission revoked or receiving switched off

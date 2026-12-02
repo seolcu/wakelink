@@ -22,7 +22,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import app.wakelink.android.R
 import app.wakelink.android.WakeLinkApplication
-import app.wakelink.android.data.ReceivedWake
+import app.wakelink.android.data.ArchivedWake
 import app.wakelink.android.data.ReceivedWakes
 import app.wakelink.android.data.SettingsRepository
 import app.wakelink.android.inbox.WakeMessageNotifier
@@ -108,8 +108,13 @@ class AlarmForegroundService : Service() {
         _ringingFrom.value = fromDisplayName
         _ringingMessage.value = message // the newest wake's, like the name
         if (triggerId >= 0) synchronized(ringingTriggers) { ringingTriggers += triggerId }
-        if (triggerId >= 0 && (message != null || requestedImage != null)) {
-            keepForLater(triggerId, fromDisplayName, message, intent?.getStringExtra(EXTRA_IMAGE), intent?.getStringExtra(EXTRA_IMAGE_KEY))
+        val voice = (requestedSound as? SoundRef.Custom)?.let { intent?.getStringExtra(EXTRA_SOUND) }
+        if (triggerId >= 0 && (message != null || requestedImage != null || voice != null)) {
+            keepForLater(
+                triggerId, fromDisplayName, message,
+                voice, intent?.getStringExtra(EXTRA_SOUND_KEY)?.takeIf { voice != null },
+                intent?.getStringExtra(EXTRA_IMAGE), intent?.getStringExtra(EXTRA_IMAGE_KEY),
+            )
         }
 
         if (alreadyActive) {
@@ -328,19 +333,39 @@ class AlarmForegroundService : Service() {
     }
 
     /**
-     * Saves a wake's message/picture to the received list, so it can still be
-     * seen once the alarm screen is gone; [releaseOutputs] then leaves it in
-     * a notification too.
+     * Saves a wake's message/picture/recording to the received list, so it can
+     * still be seen (and the recording played or saved) once the alarm screen
+     * is gone; [releaseOutputs] then leaves a message or picture in a
+     * notification too.
      */
-    private fun keepForLater(triggerId: Long, from: String, message: String?, image: String?, imageKey: String?) {
+    private fun keepForLater(
+        triggerId: Long,
+        from: String,
+        message: String?,
+        sound: String?,
+        soundKey: String?,
+        image: String?,
+        imageKey: String?,
+    ) {
         // Process-wide scope: this must finish even if the alarm stops at once.
         (application as WakeLinkApplication).appScope.launch {
             val settings = SettingsRepository(applicationContext)
             if (!settings.armed.first()) return@launch // it never rang
             val shownImage = image.takeIf { settings.showImages.first() }
-            if (message == null && shownImage == null) return@launch
-            val wake = ReceivedWake(triggerId, from, message, shownImage, imageKey?.takeIf { shownImage != null }, System.currentTimeMillis())
+            if (message == null && shownImage == null && sound == null) return@launch
+            val wake = ArchivedWake(
+                triggerId = triggerId,
+                peer = from,
+                message = message,
+                sound = sound,
+                soundKey = soundKey,
+                image = shownImage,
+                imageKey = imageKey?.takeIf { shownImage != null },
+                at = System.currentTimeMillis(),
+            )
             ReceivedWakes(applicationContext).add(wake)
+            // A recording alone was heard already; only a message or picture is worth a notification.
+            if (message == null && shownImage == null) return@launch
             synchronized(heldWakes) { heldWakes += wake }
             // Already stopped by the time this was saved: notify right away.
             if (_ringingFrom.value == null) notifyHeldWakes()
@@ -453,7 +478,7 @@ class AlarmForegroundService : Service() {
         private val ringingTriggers = mutableSetOf<Long>()
 
         /** Wakes behind the current ring that brought a message or picture, notified once it ends. */
-        private val heldWakes = mutableListOf<ReceivedWake>()
+        private val heldWakes = mutableListOf<ArchivedWake>()
 
         private fun takeRingingTriggers(): List<Long> = synchronized(ringingTriggers) {
             ringingTriggers.toList().also { ringingTriggers.clear() }

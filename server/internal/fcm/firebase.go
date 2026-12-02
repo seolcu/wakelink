@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"time"
 
 	firebase "firebase.google.com/go/v4"
 	"firebase.google.com/go/v4/messaging"
@@ -29,6 +30,11 @@ func NewFirebaseSender(ctx context.Context, serviceAccountPath string) (*Firebas
 	}
 	return &FirebaseSender{client: client}, nil
 }
+
+// wakeTTL is how long FCM keeps trying to deliver a wake to a phone that's
+// off or offline. The app also refuses to ring for a push older than this
+// (WakeFirebaseMessagingService.MAX_WAKE_AGE_MS), so keep the two in step.
+var wakeTTL = 10 * time.Minute
 
 func (s *FirebaseSender) SendWakeTrigger(ctx context.Context, token string, wake WakeMessage) (string, error) {
 	data := map[string]string{
@@ -56,6 +62,10 @@ func (s *FirebaseSender) SendWakeTrigger(ctx context.Context, token string, wake
 		Data: data,
 		Android: &messaging.AndroidConfig{
 			Priority: "high",
+			// A wake is only useful now. Without a TTL, FCM keeps the push
+			// for up to four weeks and delivers it whenever the phone comes
+			// back (switched off, flat battery), ringing hours too late.
+			TTL: &wakeTTL,
 		},
 	}
 	id, err := s.client.Send(ctx, msg)

@@ -6,13 +6,22 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import app.wakelink.android.R
 import android.util.Log
+import app.wakelink.android.WakeLinkApplication
 import app.wakelink.android.alarm.AlarmForegroundService
 import app.wakelink.android.alarm.RingingActivity
 import app.wakelink.android.crypto.DeviceKeys
 import app.wakelink.android.crypto.SealedWake
+import app.wakelink.android.data.ArchivedWake
+import app.wakelink.android.data.ReceivedWakes
+import app.wakelink.android.data.SettingsRepository
 import app.wakelink.android.data.isUserUnlocked
+import app.wakelink.android.inbox.WakeMessageNotifier
+import app.wakelink.android.sounds.SoundRef
+import app.wakelink.android.sounds.parseSoundRef
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * Receives wake triggers. The server sends a data-only payload (no
@@ -50,6 +59,14 @@ class WakeFirebaseMessagingService : FirebaseMessagingService() {
             intent.putExtra(AlarmForegroundService.EXTRA_SOUND, message.data["sound"])
             intent.putExtra(AlarmForegroundService.EXTRA_IMAGE, message.data["image"])
         }
+        if (isTooLateToRing(message.sentTime, System.currentTimeMillis())) {
+            // Held by FCM while the phone was off or offline: ringing now,
+            // maybe hours later, would only alarm the user for nothing.
+            // Keep it in the received list and tell them quietly instead.
+            Log.i(TAG, "wake $triggerId arrived ${(System.currentTimeMillis() - message.sentTime) / 1000}s late, not ringing")
+            recordMissed(triggerId, message.sentTime, intent)
+            return
+        }
         // Must use startForegroundService (this runs from a background
         // context), and AlarmForegroundService must call startForeground()
         // within the OS's short post-start window.
@@ -63,6 +80,28 @@ class WakeFirebaseMessagingService : FirebaseMessagingService() {
             // activity starts the service from the foreground.
             Log.w(TAG, "couldn't start alarm service from push, falling back to full-screen notification", e)
             RingingActivity.showFallbackNotification(this, intent)
+        }
+    }
+
+    private fun recordMissed(triggerId: Long, sentAt: Long, wake: Intent) {
+        (application as WakeLinkApplication).appScope.launch {
+            val showImages = SettingsRepository(applicationContext).showImages.first()
+            val image = wake.getStringExtra(AlarmForegroundService.EXTRA_IMAGE)
+                ?.takeIf { showImages && parseSoundRef(it) is SoundRef.Custom }
+            val sound = wake.getStringExtra(AlarmForegroundService.EXTRA_SOUND)?.takeIf { parseSoundRef(it) is SoundRef.Custom }
+            val missed = ArchivedWake(
+                triggerId = triggerId,
+                peer = wake.getStringExtra(AlarmForegroundService.EXTRA_FROM_DISPLAY_NAME) ?: getString(R.string.unknown_sender),
+                message = wake.getStringExtra(AlarmForegroundService.EXTRA_MESSAGE)?.ifBlank { null },
+                sound = sound,
+                soundKey = wake.getStringExtra(AlarmForegroundService.EXTRA_SOUND_KEY)?.takeIf { sound != null },
+                image = image,
+                imageKey = wake.getStringExtra(AlarmForegroundService.EXTRA_IMAGE_KEY)?.takeIf { image != null },
+                at = sentAt,
+                missed = true,
+            )
+            ReceivedWakes(applicationContext).add(missed)
+            WakeMessageNotifier.post(applicationContext, missed)
         }
     }
 

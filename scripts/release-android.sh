@@ -55,7 +55,7 @@ if cmp -s android/app/google-services.json android/app/google-services.json.exam
     exit 1
 fi
 
-export JAVA_HOME=${JAVA_HOME:-$HOME/.local/share/jdks/jdk-21.0.12.1+1}
+export JAVA_HOME=${JAVA_HOME:-$HOME/.local/share/jdk21}
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/.local/share/android-sdk}
 export PATH="$JAVA_HOME/bin:$PATH"
 (cd android && ./gradlew --quiet clean assembleRelease)
