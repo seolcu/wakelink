@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/rand"
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -84,55 +85,28 @@ func (s *Server) handleAcceptInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	inv, err := s.DB.GetInvite(r.Context(), req.Code)
+	pairing, inviterName, err := s.DB.AcceptInvite(r.Context(), req.Code, user.ID, time.Now())
 	if err != nil {
-		if err == db.ErrNotFound {
+		switch {
+		case errors.Is(err, db.ErrNotFound):
 			writeError(w, http.StatusNotFound, "invite not found")
-			return
+		case errors.Is(err, db.ErrInviteUsed):
+			writeError(w, http.StatusConflict, "invite already used")
+		case errors.Is(err, db.ErrInviteExpired):
+			writeError(w, http.StatusGone, "invite expired")
+		case errors.Is(err, db.ErrSelfPairing):
+			writeError(w, http.StatusBadRequest, "cannot pair with yourself")
+		case errors.Is(err, db.ErrAlreadyPaired):
+			writeError(w, http.StatusConflict, "already paired")
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to accept invite")
 		}
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-	if inv.Used {
-		writeError(w, http.StatusConflict, "invite already used")
-		return
-	}
-	if inv.ExpiresAt < time.Now().Unix() {
-		writeError(w, http.StatusGone, "invite expired")
-		return
-	}
-	if inv.InviterUserID == user.ID {
-		writeError(w, http.StatusBadRequest, "cannot pair with yourself")
-		return
-	}
-
-	if _, err := s.DB.GetPairingBetween(r.Context(), inv.InviterUserID, user.ID); err == nil {
-		writeError(w, http.StatusConflict, "already paired")
-		return
-	} else if err != db.ErrNotFound {
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-
-	pairing, err := s.DB.CreatePairing(r.Context(), inv.InviterUserID, user.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to create pairing")
-		return
-	}
-	if err := s.DB.MarkInviteUsed(r.Context(), inv.Code); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to mark invite used")
-		return
-	}
-
-	inviter, err := s.DB.GetUserByID(r.Context(), inv.InviterUserID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
 		"pairing_id":       pairing.ID,
-		"paired_with_name": inviter.DisplayName,
+		"paired_with_name": inviterName,
 	})
 }
 

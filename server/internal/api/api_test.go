@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -841,5 +842,168 @@ func TestDismissTrigger(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	if len(list) != 1 || list[0].DismissedAt == nil || list[0].AckReceivedAt == nil {
 		t.Fatalf("sender should see it dismissed (and therefore rung): %+v", list)
+	}
+}
+
+func TestInviteAcceptConcurrentDifferentUsersSinglePairing(t *testing.T) {
+	s, _ := newTestServer(t)
+	router := s.Router()
+	alice := register(t, router, "Alice", "alice-token")
+
+	const contenders = 8
+	users := make([]registerResponse, contenders)
+	for i := range users {
+		users[i] = register(t, router, fmt.Sprintf("User%d", i), fmt.Sprintf("token-%d", i))
+	}
+
+	// Repeat several rounds so interleaving reliably exercises the race window.
+	for round := 0; round < 5; round++ {
+		code := createInvite(t, router, alice.APIKey)
+
+		start := make(chan struct{})
+		codes := make([]int, contenders)
+		var wg sync.WaitGroup
+		for i := range users {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				rec := doJSON(t, router, http.MethodPost, "/v1/invites/accept", users[idx].APIKey, acceptInviteRequest{Code: code})
+				codes[idx] = rec.Code
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+
+		created, conflicts := 0, 0
+		for _, c := range codes {
+			switch c {
+			case http.StatusCreated:
+				created++
+			case http.StatusConflict:
+				conflicts++
+			default:
+				t.Fatalf("round %d: unexpected status %d (all: %v)", round, c, codes)
+			}
+		}
+		if created != 1 || conflicts != contenders-1 {
+			t.Fatalf("round %d: expected 1 created and %d conflicts, got created=%d conflicts=%d (all: %v)",
+				round, contenders-1, created, conflicts, codes)
+		}
+
+		// Clean up the single pairing before the next round.
+		pairings := listPairings(t, router, alice.APIKey)
+		if len(pairings) != 1 {
+			t.Fatalf("round %d: expected exactly 1 pairing for Alice, got %d", round, len(pairings))
+		}
+		if rec := doJSON(t, router, http.MethodDelete, pairingPath(pairings[0].ID), alice.APIKey, nil); rec.Code != http.StatusNoContent {
+			t.Fatalf("round %d: delete pairing: status %d", round, rec.Code)
+		}
+	}
+}
+
+func TestInviteAcceptConcurrentSameUserNoServerError(t *testing.T) {
+	s, _ := newTestServer(t)
+	router := s.Router()
+	alice := register(t, router, "Alice", "alice-token")
+	bob := register(t, router, "Bob", "bob-token")
+
+	const attempts = 8
+	for round := 0; round < 5; round++ {
+		code := createInvite(t, router, alice.APIKey)
+
+		start := make(chan struct{})
+		codes := make([]int, attempts)
+		var wg sync.WaitGroup
+		for i := 0; i < attempts; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				rec := doJSON(t, router, http.MethodPost, "/v1/invites/accept", bob.APIKey, acceptInviteRequest{Code: code})
+				codes[idx] = rec.Code
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+
+		created, conflicts := 0, 0
+		for _, c := range codes {
+			switch c {
+			case http.StatusCreated:
+				created++
+			case http.StatusConflict:
+				conflicts++
+			default:
+				t.Fatalf("round %d: unexpected status %d (all: %v)", round, c, codes)
+			}
+		}
+		if created != 1 || conflicts != attempts-1 {
+			t.Fatalf("round %d: expected 1 created and %d conflicts, got created=%d conflicts=%d (all: %v)",
+				round, attempts-1, created, conflicts, codes)
+		}
+
+		pairings := listPairings(t, router, alice.APIKey)
+		if len(pairings) != 1 {
+			t.Fatalf("round %d: expected exactly 1 pairing, got %d", round, len(pairings))
+		}
+		if rec := doJSON(t, router, http.MethodDelete, pairingPath(pairings[0].ID), alice.APIKey, nil); rec.Code != http.StatusNoContent {
+			t.Fatalf("round %d: delete pairing: status %d", round, rec.Code)
+		}
+	}
+}
+
+func TestInviteAcceptConcurrentMutualInvites(t *testing.T) {
+	s, _ := newTestServer(t)
+	router := s.Router()
+	alice := register(t, router, "Alice", "alice-token")
+	bob := register(t, router, "Bob", "bob-token")
+
+	for round := 0; round < 10; round++ {
+		aliceCode := createInvite(t, router, alice.APIKey)
+		bobCode := createInvite(t, router, bob.APIKey)
+
+		start := make(chan struct{})
+		var bobStatus, aliceStatus int
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			bobStatus = doJSON(t, router, http.MethodPost, "/v1/invites/accept", bob.APIKey, acceptInviteRequest{Code: aliceCode}).Code
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			aliceStatus = doJSON(t, router, http.MethodPost, "/v1/invites/accept", alice.APIKey, acceptInviteRequest{Code: bobCode}).Code
+		}()
+		close(start)
+		wg.Wait()
+
+		if !((bobStatus == http.StatusCreated && aliceStatus == http.StatusConflict) ||
+			(aliceStatus == http.StatusCreated && bobStatus == http.StatusConflict)) {
+			t.Fatalf("round %d: expected one 201 and one 409, got bob=%d alice=%d", round, bobStatus, aliceStatus)
+		}
+
+		// The winning invite must be used and the losing invite must remain unused.
+		aliceInv, err := s.DB.GetInvite(context.Background(), aliceCode)
+		if err != nil {
+			t.Fatalf("round %d: get alice invite: %v", round, err)
+		}
+		bobInv, err := s.DB.GetInvite(context.Background(), bobCode)
+		if err != nil {
+			t.Fatalf("round %d: get bob invite: %v", round, err)
+		}
+		if aliceInv.Used == bobInv.Used {
+			t.Fatalf("round %d: expected exactly one invite consumed, got aliceInv.Used=%v bobInv.Used=%v", round, aliceInv.Used, bobInv.Used)
+		}
+
+		pairings := listPairings(t, router, alice.APIKey)
+		if len(pairings) != 1 {
+			t.Fatalf("round %d: expected 1 pairing, got %d", round, len(pairings))
+		}
+		if rec := doJSON(t, router, http.MethodDelete, pairingPath(pairings[0].ID), alice.APIKey, nil); rec.Code != http.StatusNoContent {
+			t.Fatalf("round %d: delete pairing: status %d", round, rec.Code)
+		}
 	}
 }
