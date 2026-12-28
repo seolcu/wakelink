@@ -72,5 +72,5 @@ func (s *FirebaseSender) SendWakeTrigger(ctx context.Context, token string, wake
 	if err != nil && (messaging.IsUnregistered(err) || messaging.IsSenderIDMismatch(err)) {
 		return "", fmt.Errorf("%w: %v", ErrUnregistered, err)
 	}
-	return id, err
+	return id, markNotSent(err)
 }

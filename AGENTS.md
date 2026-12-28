@@ -383,6 +383,10 @@ handlers per `mediaCategory`, sounds and images) plus the bearer-token auth midd
 `server/internal/ratelimit` re-derives cooldown/daily-cap state from the
 `triggers` table on every check rather than keeping in-memory counters,
 so limits survive process restarts for free at this project's scale.
+A wake FCM refused (`fcm.ErrNotSent`, or a dead token) is stored as
+`not_sent` and doesn't use up either limit -- those get a daily ceiling of
+their own -- while one that may have been delivered (timeout, lost
+connection) stays `fcm_error` and counts.
 `ratelimit.Window` is the in-memory exception: it throttles unauthenticated
 `/v1/register` per client IP (`REGISTER_LIMIT_PER_HOUR`, default 10). The
 client IP comes only from the proxy-set `X-Forwarded-For` (the

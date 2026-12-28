@@ -145,17 +145,25 @@ func (s *Server) handleTrigger(w http.ResponseWriter, r *http.Request) {
 		Image:           req.pushImage,
 		Sealed:          req.Sealed,
 	})
+	// The caller giving up must not stop a failure from being recorded.
+	recordCtx := context.WithoutCancel(r.Context())
 	if errors.Is(sendErr, fcm.ErrUnregistered) {
 		s.Metrics.TriggersFailed.Add(1)
-		_ = s.DB.UpdateTriggerSendResult(r.Context(), trig.ID, "fcm_error", "", sendErr.Error())
-		_ = s.DB.ClearFCMToken(r.Context(), recipient.ID)
+		if err := s.DB.UpdateTriggerSendResult(recordCtx, trig.ID, db.TriggerNotSent, "", sendErr.Error()); err != nil {
+			log.Printf("update trigger send result (unregistered): %v", err)
+		}
+		_ = s.DB.ClearFCMToken(recordCtx, recipient.ID)
 		writeError(w, http.StatusUnprocessableEntity, "recipient device is not registered for push")
 		return
 	}
 	if sendErr != nil {
 		s.Metrics.TriggersFailed.Add(1)
-		if err := s.DB.UpdateTriggerSendResult(r.Context(), trig.ID, "fcm_error", "", sendErr.Error()); err != nil {
-			log.Printf("update trigger send result (fcm_error): %v", err)
+		status := "fcm_error" // may have been delivered
+		if errors.Is(sendErr, fcm.ErrNotSent) {
+			status = db.TriggerNotSent
+		}
+		if err := s.DB.UpdateTriggerSendResult(recordCtx, trig.ID, status, "", sendErr.Error()); err != nil {
+			log.Printf("update trigger send result (%s): %v", status, err)
 		}
 		writeError(w, http.StatusBadGateway, "failed to deliver push")
 		return
