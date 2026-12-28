@@ -118,6 +118,9 @@ dependencies {
 
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging.ktx)
+    // The receiver FCM delivers to before the first unlock after a reboot;
+    // the server must also send direct_boot_ok.
+    implementation(libs.firebase.messaging.directboot)
 
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.converter.moshi)
