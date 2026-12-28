@@ -20,7 +20,7 @@ func (f fakeTransport) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func send(t *testing.T, ctx context.Context, transport fakeTransport) error {
 	t.Helper()
 	app, err := firebase.NewApp(ctx, &firebase.Config{ProjectID: "test"},
-		option.WithHTTPClient(&http.Client{Transport: transport}))
+		option.WithHTTPClient(&http.Client{Transport: recordingTransport{transport}}))
 	if err != nil {
 		t.Fatal(err)
 	}

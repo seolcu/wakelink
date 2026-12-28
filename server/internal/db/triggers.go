@@ -126,7 +126,8 @@ func (d *DB) ListTriggersForPairing(ctx context.Context, pairingID int64, limit 
 }
 
 // TriggerNotSent is the send_status of a wake FCM refused: nothing was
-// delivered, so it doesn't count against the cooldown or the daily cap.
+// delivered, so it doesn't count against the cooldown or the daily cap --
+// unless the phone acked it after all, which proves otherwise.
 const TriggerNotSent = "not_sent"
 
 // CountTriggersSince counts triggers sent *from* fromUserID within this
@@ -135,7 +136,7 @@ const TriggerNotSent = "not_sent"
 func (d *DB) CountTriggersSince(ctx context.Context, pairingID, fromUserID int64, since int64) (int, error) {
 	var count int
 	err := d.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM triggers WHERE pairing_id = ? AND from_user_id = ? AND created_at >= ? AND send_status != ?`,
+		`SELECT COUNT(*) FROM triggers WHERE pairing_id = ? AND from_user_id = ? AND created_at >= ? AND (send_status != ? OR ack_received_at IS NOT NULL)`,
 		pairingID, fromUserID, since, TriggerNotSent,
 	).Scan(&count)
 	return count, err
@@ -146,7 +147,7 @@ func (d *DB) CountTriggersSince(ctx context.Context, pairingID, fromUserID int64
 func (d *DB) CountUnsentTriggersSince(ctx context.Context, pairingID, fromUserID int64, since int64) (int, error) {
 	var count int
 	err := d.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM triggers WHERE pairing_id = ? AND from_user_id = ? AND created_at >= ? AND send_status = ?`,
+		`SELECT COUNT(*) FROM triggers WHERE pairing_id = ? AND from_user_id = ? AND created_at >= ? AND send_status = ? AND ack_received_at IS NULL`,
 		pairingID, fromUserID, since, TriggerNotSent,
 	).Scan(&count)
 	return count, err
@@ -158,7 +159,7 @@ func (d *DB) CountUnsentTriggersSince(ctx context.Context, pairingID, fromUserID
 func (d *DB) LastTriggerAt(ctx context.Context, pairingID, fromUserID int64) (int64, error) {
 	var ts sql.NullInt64
 	err := d.QueryRowContext(ctx,
-		`SELECT MAX(created_at) FROM triggers WHERE pairing_id = ? AND from_user_id = ? AND send_status != ?`,
+		`SELECT MAX(created_at) FROM triggers WHERE pairing_id = ? AND from_user_id = ? AND (send_status != ? OR ack_received_at IS NOT NULL)`,
 		pairingID, fromUserID, TriggerNotSent,
 	).Scan(&ts)
 	if err != nil {

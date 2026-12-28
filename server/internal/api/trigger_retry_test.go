@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -73,21 +74,85 @@ func TestUncertainSendStillUsesUpCooldown(t *testing.T) {
 	wantStatus(t, doJSON(t, router, http.MethodPost, path, key, nil), http.StatusTooManyRequests, "immediate retry")
 }
 
-// Rejected sends skip the cooldown, so they need a ceiling of their own or a
-// caller could hammer FCM for as long as it keeps failing.
-func TestRejectedSendsAreCapped(t *testing.T) {
+// Rejected sends skip the cooldown, so they're paced separately, or a caller
+// could hammer FCM for as long as it keeps failing.
+func TestRejectedSendsArePaced(t *testing.T) {
 	s, sender := newTestServer(t)
 	s.RateLimit.Cooldown = time.Hour
 	router := s.Router()
 	key, path := wakePair(t, router)
 
 	sender.err = rejected
-	for i := 0; i < 20; i++ {
+	for i := 0; i < 3; i++ {
 		wantStatus(t, doJSON(t, router, http.MethodPost, path, key, nil), http.StatusBadGateway, "rejected send")
 	}
-	wantStatus(t, doJSON(t, router, http.MethodPost, path, key, nil), http.StatusTooManyRequests, "past the ceiling")
-	if len(sender.sent) != 20 {
-		t.Fatalf("FCM was called %d times, want 20", len(sender.sent))
+	rec := doJSON(t, router, http.MethodPost, path, key, nil)
+	wantStatus(t, rec, http.StatusTooManyRequests, "fourth in a row")
+	if !strings.Contains(rec.Body.String(), "cooldown") {
+		t.Fatalf("body %s, want the cooldown message", rec.Body.String())
+	}
+	if len(sender.sent) != 3 {
+		t.Fatalf("FCM was called %d times, want 3", len(sender.sent))
+	}
+}
+
+// However long someone kept pressing during an outage, one cooldown after it
+// they can send again.
+func TestOutageDoesNotBlockBeyondTheCooldown(t *testing.T) {
+	s, sender := newTestServer(t)
+	s.RateLimit.Cooldown = 30 * time.Second
+	router := s.Router()
+	key, path := wakePair(t, router)
+
+	sender.err = rejected
+	for i := 0; i < 25; i++ { // more than the daily cap, spread over several cooldowns
+		doJSON(t, router, http.MethodPost, path, key, nil)
+		passTime(t, s, 11*time.Second)
+	}
+	passTime(t, s, 31*time.Second)
+	sender.err = nil
+	wantStatus(t, doJSON(t, router, http.MethodPost, path, key, nil), http.StatusCreated, "after recovery")
+}
+
+// passTime ages every recorded wake by d.
+func passTime(t *testing.T, s *Server, d time.Duration) {
+	t.Helper()
+	if _, err := s.DB.Exec(`UPDATE triggers SET created_at = created_at - ?`, int64(d.Seconds())); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An ack proves the phone rang, whatever FCM told us.
+func TestAckedWakeCountsEvenIfRecordedNotSent(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cooldown time.Duration
+		dailyCap int
+		message  string
+	}{
+		{"cooldown", time.Hour, 20, "cooldown"},
+		{"daily cap", 0, 1, "daily"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, sender := newTestServer(t)
+			s.RateLimit.Cooldown = tc.cooldown
+			s.RateLimit.DailyCap = tc.dailyCap
+			router := s.Router()
+			alice, bob, pairingID := pairUp(t, router)
+			path := pairingPath(pairingID) + "/trigger"
+
+			sender.err = rejected
+			wantStatus(t, doJSON(t, router, http.MethodPost, path, bob.APIKey, nil), http.StatusBadGateway, "rejected send")
+			ack := "/v1/triggers/" + strconv.FormatInt(sender.messages[0].TriggerID, 10) + "/ack"
+			wantStatus(t, doJSON(t, router, http.MethodPost, ack, alice.APIKey, nil), http.StatusOK, "ack")
+
+			sender.err = nil
+			rec := doJSON(t, router, http.MethodPost, path, bob.APIKey, nil)
+			wantStatus(t, rec, http.StatusTooManyRequests, "resend")
+			if !strings.Contains(rec.Body.String(), tc.message) {
+				t.Fatalf("body %s, want %q", rec.Body.String(), tc.message)
+			}
+		})
 	}
 }
 
@@ -97,7 +162,7 @@ func TestUnregisteredSendDoesNotUseUpCooldown(t *testing.T) {
 	router := s.Router()
 	key, path := wakePair(t, router)
 
-	sender.err = fmt.Errorf("%w: gone", fcm.ErrUnregistered)
+	sender.err = fmt.Errorf("%w: %w", fcm.ErrNotSent, fcm.ErrUnregistered)
 	wantStatus(t, doJSON(t, router, http.MethodPost, path, key, nil), http.StatusUnprocessableEntity, "dead token")
 	// The token was cleared, so the answer stays "not registered", not "too soon".
 	wantStatus(t, doJSON(t, router, http.MethodPost, path, key, nil), http.StatusUnprocessableEntity, "again")
