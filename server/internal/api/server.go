@@ -4,6 +4,7 @@
 package api
 
 import (
+	"sync"
 	"time"
 
 	"wakelink/internal/db"
@@ -29,4 +30,7 @@ type Server struct {
 	// Site serves the public web pages (landing, invite links,
 	// assetlinks.json); nil leaves them out.
 	Site *web.Site
+
+	// triggerMu makes checking the rate limit and recording a wake one step.
+	triggerMu sync.Mutex
 }

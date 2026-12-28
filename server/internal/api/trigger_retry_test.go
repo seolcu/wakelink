@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -141,4 +142,43 @@ func TestUnrecordedFailureStillUsesUpCooldown(t *testing.T) {
 	wantStatus(t, doJSON(t, router, http.MethodPost, path, key, nil), http.StatusBadGateway, "rejected send")
 	sender.err = nil
 	wantStatus(t, doJSON(t, router, http.MethodPost, path, key, nil), http.StatusTooManyRequests, "immediate retry")
+}
+
+// Requests that arrive together must not all pass the cooldown before any of
+// them has been recorded.
+func TestConcurrentTriggersShareOneCooldown(t *testing.T) {
+	s, _ := newTestServer(t)
+	s.RateLimit.Cooldown = time.Hour
+	router := s.Router()
+	key, path := wakePair(t, router)
+	s.FCM = senderFunc(func() error { return nil })
+
+	for round := 0; round < 20; round++ {
+		if _, err := s.DB.Exec(`DELETE FROM triggers`); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		codes := make(chan int, 8)
+		var wg sync.WaitGroup
+		for i := 0; i < cap(codes); i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				codes <- doJSON(t, router, http.MethodPost, path, key, nil).Code
+			}()
+		}
+		close(start)
+		wg.Wait()
+		close(codes)
+		sent := 0
+		for c := range codes {
+			if c == http.StatusCreated {
+				sent++
+			}
+		}
+		if sent != 1 {
+			t.Fatalf("round %d: %d of %d simultaneous wakes were sent, want 1", round, sent, cap(codes))
+		}
+	}
 }

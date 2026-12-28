@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -101,6 +102,11 @@ func (s *Server) handleTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Held from the rate-limit check until the attempt is recorded, so that
+	// simultaneous requests can't all pass the check; not across the send.
+	s.triggerMu.Lock()
+	unlock := sync.OnceFunc(s.triggerMu.Unlock)
+	defer unlock()
 	if err := s.RateLimit.Check(r.Context(), s.DB, pairingID, user.ID); err != nil {
 		switch err {
 		case ratelimit.ErrCooldown:
@@ -135,6 +141,7 @@ func (s *Server) handleTrigger(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to record trigger")
 		return
 	}
+	unlock()
 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
