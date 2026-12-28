@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -101,6 +102,11 @@ func (s *Server) handleTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Held from the rate-limit check until the attempt is recorded, so that
+	// simultaneous requests can't all pass the check; not across the send.
+	s.triggerMu.Lock()
+	unlock := sync.OnceFunc(s.triggerMu.Unlock)
+	defer unlock()
 	if err := s.RateLimit.Check(r.Context(), s.DB, pairingID, user.ID); err != nil {
 		switch err {
 		case ratelimit.ErrCooldown:
@@ -135,6 +141,7 @@ func (s *Server) handleTrigger(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to record trigger")
 		return
 	}
+	unlock()
 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
@@ -145,17 +152,25 @@ func (s *Server) handleTrigger(w http.ResponseWriter, r *http.Request) {
 		Image:           req.pushImage,
 		Sealed:          req.Sealed,
 	})
+	// The caller giving up must not stop a failure from being recorded.
+	recordCtx := context.WithoutCancel(r.Context())
+	status := "fcm_error" // may have been delivered
+	if errors.Is(sendErr, fcm.ErrNotSent) {
+		status = db.TriggerNotSent
+	}
 	if errors.Is(sendErr, fcm.ErrUnregistered) {
 		s.Metrics.TriggersFailed.Add(1)
-		_ = s.DB.UpdateTriggerSendResult(r.Context(), trig.ID, "fcm_error", "", sendErr.Error())
-		_ = s.DB.ClearFCMToken(r.Context(), recipient.ID)
+		if err := s.DB.UpdateTriggerSendResult(recordCtx, trig.ID, status, "", sendErr.Error()); err != nil {
+			log.Printf("update trigger send result (unregistered): %v", err)
+		}
+		_ = s.DB.ClearFCMToken(recordCtx, recipient.ID)
 		writeError(w, http.StatusUnprocessableEntity, "recipient device is not registered for push")
 		return
 	}
 	if sendErr != nil {
 		s.Metrics.TriggersFailed.Add(1)
-		if err := s.DB.UpdateTriggerSendResult(r.Context(), trig.ID, "fcm_error", "", sendErr.Error()); err != nil {
-			log.Printf("update trigger send result (fcm_error): %v", err)
+		if err := s.DB.UpdateTriggerSendResult(recordCtx, trig.ID, status, "", sendErr.Error()); err != nil {
+			log.Printf("update trigger send result (%s): %v", status, err)
 		}
 		writeError(w, http.StatusBadGateway, "failed to deliver push")
 		return

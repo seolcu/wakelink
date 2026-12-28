@@ -125,26 +125,42 @@ func (d *DB) ListTriggersForPairing(ctx context.Context, pairingID int64, limit 
 	return out, rows.Err()
 }
 
+// TriggerNotSent is the send_status of a wake FCM refused: nothing was
+// delivered, so it doesn't count against the cooldown or the daily cap --
+// unless the phone acked it after all, which proves otherwise.
+const TriggerNotSent = "not_sent"
+
 // CountTriggersSince counts triggers sent *from* fromUserID within this
-// pairing since the given unix timestamp -- used for the daily rate-limit
-// cap.
+// pairing since the given unix timestamp, leaving out the ones known not to
+// have been sent -- used for the daily rate-limit cap.
 func (d *DB) CountTriggersSince(ctx context.Context, pairingID, fromUserID int64, since int64) (int, error) {
 	var count int
 	err := d.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM triggers WHERE pairing_id = ? AND from_user_id = ? AND created_at >= ?`,
-		pairingID, fromUserID, since,
+		`SELECT COUNT(*) FROM triggers WHERE pairing_id = ? AND from_user_id = ? AND created_at >= ? AND (send_status != ? OR ack_received_at IS NOT NULL)`,
+		pairingID, fromUserID, since, TriggerNotSent,
 	).Scan(&count)
 	return count, err
 }
 
-// LastTriggerAt returns the unix timestamp of the most recent trigger sent
-// from fromUserID within this pairing, or 0 if none exists -- used for the
-// cooldown check.
+// CountUnsentTriggersSince is the other half: the attempts since then that
+// are known not to have been sent.
+func (d *DB) CountUnsentTriggersSince(ctx context.Context, pairingID, fromUserID int64, since int64) (int, error) {
+	var count int
+	err := d.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM triggers WHERE pairing_id = ? AND from_user_id = ? AND created_at >= ? AND send_status = ? AND ack_received_at IS NULL`,
+		pairingID, fromUserID, since, TriggerNotSent,
+	).Scan(&count)
+	return count, err
+}
+
+// LastTriggerAt returns the unix timestamp of the most recent trigger from
+// fromUserID within this pairing that was or may have been sent, or 0 if
+// none exists -- used for the cooldown check.
 func (d *DB) LastTriggerAt(ctx context.Context, pairingID, fromUserID int64) (int64, error) {
 	var ts sql.NullInt64
 	err := d.QueryRowContext(ctx,
-		`SELECT MAX(created_at) FROM triggers WHERE pairing_id = ? AND from_user_id = ?`,
-		pairingID, fromUserID,
+		`SELECT MAX(created_at) FROM triggers WHERE pairing_id = ? AND from_user_id = ? AND (send_status != ? OR ack_received_at IS NOT NULL)`,
+		pairingID, fromUserID, TriggerNotSent,
 	).Scan(&ts)
 	if err != nil {
 		return 0, err

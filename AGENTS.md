@@ -383,6 +383,11 @@ handlers per `mediaCategory`, sounds and images) plus the bearer-token auth midd
 `server/internal/ratelimit` re-derives cooldown/daily-cap state from the
 `triggers` table on every check rather than keeping in-memory counters,
 so limits survive process restarts for free at this project's scale.
+A wake FCM refused on every attempt (`fcm.ErrNotSent`; the SDK retries by
+itself, so `fcm` records each HTTP attempt) is stored as `not_sent` and
+doesn't use up either limit -- those are only paced, a few per cooldown --
+while one that may have been delivered (timeout mid-request, lost
+connection, or acked by the phone) counts.
 `ratelimit.Window` is the in-memory exception: it throttles unauthenticated
 `/v1/register` per client IP (`REGISTER_LIMIT_PER_HOUR`, default 10). The
 client IP comes only from the proxy-set `X-Forwarded-For` (the

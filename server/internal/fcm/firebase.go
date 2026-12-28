@@ -9,6 +9,7 @@ import (
 	firebase "firebase.google.com/go/v4"
 	"firebase.google.com/go/v4/messaging"
 	"google.golang.org/api/option"
+	transport "google.golang.org/api/transport/http"
 )
 
 // FirebaseSender sends real pushes through the Firebase Admin SDK. The
@@ -19,8 +20,26 @@ type FirebaseSender struct {
 	client *messaging.Client
 }
 
+// firebaseScopes is the Admin SDK's own default list, which it doesn't export.
+var firebaseScopes = []string{
+	"https://www.googleapis.com/auth/cloud-platform",
+	"https://www.googleapis.com/auth/datastore",
+	"https://www.googleapis.com/auth/devstorage.full_control",
+	"https://www.googleapis.com/auth/firebase",
+	"https://www.googleapis.com/auth/identitytoolkit",
+	"https://www.googleapis.com/auth/userinfo.email",
+}
+
 func NewFirebaseSender(ctx context.Context, serviceAccountPath string) (*FirebaseSender, error) {
-	app, err := firebase.NewApp(ctx, nil, option.WithCredentialsFile(serviceAccountPath))
+	credentials := option.WithCredentialsFile(serviceAccountPath)
+	// The same authenticated client the SDK would build for itself, with
+	// every attempt recorded (see attempts).
+	httpClient, _, err := transport.NewClient(ctx, option.WithScopes(firebaseScopes...), credentials)
+	if err != nil {
+		return nil, fmt.Errorf("init firebase transport: %w", err)
+	}
+	httpClient.Transport = recordingTransport{httpClient.Transport}
+	app, err := firebase.NewApp(ctx, nil, credentials, option.WithHTTPClient(httpClient))
 	if err != nil {
 		return nil, fmt.Errorf("init firebase app: %w", err)
 	}
@@ -37,6 +56,8 @@ func NewFirebaseSender(ctx context.Context, serviceAccountPath string) (*Firebas
 var wakeTTL = 10 * time.Minute
 
 func (s *FirebaseSender) SendWakeTrigger(ctx context.Context, token string, wake WakeMessage) (string, error) {
+	tried := &attempts{}
+	ctx = context.WithValue(ctx, attemptsKey{}, tried)
 	data := map[string]string{
 		"type":       "wake_alarm",
 		"trigger_id": strconv.FormatInt(wake.TriggerID, 10),
@@ -70,7 +91,7 @@ func (s *FirebaseSender) SendWakeTrigger(ctx context.Context, token string, wake
 	}
 	id, err := s.client.Send(ctx, msg)
 	if err != nil && (messaging.IsUnregistered(err) || messaging.IsSenderIDMismatch(err)) {
-		return "", fmt.Errorf("%w: %v", ErrUnregistered, err)
+		return "", tried.markNotSent(fmt.Errorf("%w: %v", ErrUnregistered, err))
 	}
-	return id, err
+	return id, tried.markNotSent(err)
 }
