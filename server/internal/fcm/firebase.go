@@ -66,6 +66,10 @@ func (s *FirebaseSender) SendWakeTrigger(ctx context.Context, token string, wake
 			// for up to four weeks and delivers it whenever the phone comes
 			// back (switched off, flat battery), ringing hours too late.
 			TTL: &wakeTTL,
+			// Without this FCM holds the push until the phone is unlocked,
+			// so an overnight restart would silence the morning. The app
+			// receives it through firebase-messaging-directboot.
+			DirectBootOK: true,
 		},
 	}
 	id, err := s.client.Send(ctx, msg)

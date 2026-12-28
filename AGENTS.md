@@ -231,7 +231,10 @@ the service from the foreground -- a wake must never fail silently.
 The whole ring path (`WakeFirebaseMessagingService`,
 `AlarmForegroundService`, `RingingActivity`, `StopAlarmReceiver`,
 `BootCompletedReceiver`) is `directBootAware`, so an overnight
-auto-restart doesn't silence the morning. Consequences to respect:
+auto-restart doesn't silence the morning. The push only arrives before the
+unlock because the server sends `direct_boot_ok` (`fcm/firebase.go`) and the
+app ships `firebase-messaging-directboot`; both are needed. Consequences to
+respect:
 
 - `SettingsRepository` lives in **device-protected** SharedPreferences
   (migrated once from the old DataStore). `TokenStore`, `DeviceKeys`,
